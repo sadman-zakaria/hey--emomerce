@@ -1,4 +1,5 @@
 import express from "express";
+import { getPublicTrackingConfig, sendServerPurchaseEvents } from "../services/tracking.js";
 import { orderCreateSchema } from "../validation/schemas.js";
 import { placeOrder } from "../services/orders.js";
 import { HttpError } from "../utils/http-error.js";
@@ -11,6 +12,10 @@ import {
 
 export function storefrontRouter() {
   const router = express.Router();
+
+  router.get("/tracking-config", async (_req, res) => {
+    res.json(await getPublicTrackingConfig());
+  });
 
   router.get("/products", async (req, res) => {
     const result = await req.repo.listProducts({
@@ -59,6 +64,7 @@ export function storefrontRouter() {
   router.post("/orders", async (req, res) => {
     const input = orderCreateSchema.parse(req.body);
     const order = await placeOrder(req.repo, input);
+    void sendServerPurchaseEvents(order, req);
     res.status(201).json(order);
   });
 

@@ -1,3 +1,4 @@
+import { getTrackingSettings, updateTrackingSettings } from "../services/tracking.js";
 import express from "express";
 import bcrypt from "bcryptjs";
 import { HttpError } from "../utils/http-error.js";
@@ -289,6 +290,16 @@ export function adminRouter() {
     if (!deleted) throw new HttpError(404, "Media item not found");
     res.json({ ok: true });
   });
+  
+  // ------------------------------------------------------------------ tracking
+  router.get("/tracking", async (_req, res) => {
+    res.json(await getTrackingSettings());
+  });
 
+  router.put("/tracking", async (req, res) => {
+    const updated = await updateTrackingSettings(req.body);
+    res.json(updated);
+  });
+  
   return router;
 }

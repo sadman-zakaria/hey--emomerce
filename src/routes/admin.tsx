@@ -15,6 +15,7 @@ import {
   WifiOff,
   ShieldCheck,
   UserCog,
+  Activity,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useStore } from "@/lib/use-store";
@@ -52,6 +53,7 @@ const navItems = [
   { to: "/admin/categories", label: "Categories", icon: FolderTree, exact: false },
   { to: "/admin/banners", label: "Banners", icon: Images, exact: false },
   { to: "/admin/media", label: "Media", icon: Images, exact: false },
+  { to: "/admin/tracking", label: "Tracking & CAPI", icon: Activity, exact: false },
 ];
 
 function AdminLayout() {
@@ -60,6 +62,23 @@ function AdminLayout() {
   useEffect(() => {
     void store.bootstrap();
   }, [store]);
+
+  useEffect(() => {
+    if (!store.adminUser || store.mode !== "online") return;
+
+    const syncNow = () => {
+      void store.refreshAdminData().catch(() => undefined);
+    };
+
+    syncNow();
+    const interval = setInterval(syncNow, 5000);
+    window.addEventListener("focus", syncNow);
+
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener("focus", syncNow);
+    };
+  }, [store.adminUser, store.mode]);
 
   if (!store.authReady) return <AdminBootScreen />;
   if (!store.adminUser) return <AdminLogin />;
@@ -78,7 +97,7 @@ function AdminLayout() {
               key={item.to}
               to={item.to}
               className={cn(
-                "flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium text-sidebar-foreground/70 transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
+                "flex items-center justify-between gap-3 rounded-lg px-3 py-2 text-sm font-medium text-sidebar-foreground/70 transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
               )}
               activeProps={{
                 className:
@@ -86,8 +105,15 @@ function AdminLayout() {
               }}
               activeOptions={{ exact: item.exact }}
             >
-              <item.icon className="h-4 w-4" />
-              {item.label}
+              <span className="flex items-center gap-3">
+                <item.icon className="h-4 w-4" />
+                {item.label}
+              </span>
+              {item.to === "/admin/orders" && store.pendingOrdersCount > 0 && (
+                <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-destructive px-1.5 text-[11px] font-semibold text-destructive-foreground">
+                  {store.pendingOrdersCount}
+                </span>
+              )}
             </Link>
           ))}
         </nav>
@@ -135,6 +161,11 @@ function AdminLayout() {
               >
                 <item.icon className="h-4 w-4" />
                 {item.label}
+                {item.to === "/admin/orders" && store.pendingOrdersCount > 0 && (
+                  <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-semibold text-destructive-foreground">
+                    {store.pendingOrdersCount}
+                  </span>
+                )}
               </Link>
             ))}
           </div>

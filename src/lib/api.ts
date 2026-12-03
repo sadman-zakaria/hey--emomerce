@@ -1,3 +1,4 @@
+import type { PublicTrackingConfig, TrackingSettings } from "./tracking";
 import type {
   Banner,
   Category,
@@ -180,6 +181,9 @@ export const api = {
 
   bootstrap: () => request<BootstrapPayload>("/bootstrap"),
 
+  trackingConfig: () =>
+    request<PublicTrackingConfig>("/tracking-config", { auth: false }),
+
   login: (email: string, password: string) =>
     request<AuthPayload>("/auth/login", {
       method: "POST",
@@ -292,6 +296,12 @@ export const api = {
         request<MediaItem>("/admin/media", { method: "POST", body }),
       remove: (id: string) =>
         request<{ ok: boolean }>(`/admin/media/${id}`, { method: "DELETE" }),
+    },
+
+    tracking: {
+      get: () => request<TrackingSettings>("/admin/tracking"),
+      update: (body: TrackingSettings) =>
+        request<TrackingSettings>("/admin/tracking", { method: "PUT", body }),
     },
   },
 };

@@ -29,6 +29,13 @@ import {
   type ProductInput,
   type UserInput,
 } from "./api";
+import {
+  initTrackingPixels,
+  trackAddToCart,
+  trackPurchase,
+  type PublicTrackingConfig,
+  type TrackingSettings,
+} from "./tracking";
 
 type Listener = () => void;
 type Mode = "online" | "offline";
@@ -135,6 +142,10 @@ function createStore() {
         state.banners = data.banners;
         state.apiReachable = true;
         state.mode = "online";
+        void api
+          .trackingConfig()
+          .then((cfg) => initTrackingPixels(cfg))
+          .catch(() => undefined);
       } catch (error) {
         state.products = [...seedProducts];
         state.categories = [...seedCategories];
@@ -415,6 +426,7 @@ function createStore() {
           slug: product.slug,
         });
       }
+      trackAddToCart(product, quantity);
       bump();
     },
     removeFromCart(productId: string) {
@@ -516,6 +528,7 @@ function createStore() {
           if (product) product.stock = Math.max(0, product.stock - item.quantity);
         }
         bump();
+        trackPurchase(created);
         return created;
       }
 
@@ -535,6 +548,7 @@ function createStore() {
         if (product) product.stock = Math.max(0, product.stock - item.quantity);
       }
       bump();
+      trackPurchase(order);
       return order;
     },
     async updateOrderStatus(id: string, status: Order["status"]) {
@@ -749,6 +763,22 @@ function createStore() {
     },
     get lowStockProducts() {
       return state.products.filter((product) => product.stock < 20);
+    },
+
+    // -------------------------------------------------------------------- tracking
+    async getAdminTracking(): Promise<TrackingSettings> {
+      return api.admin.tracking.get();
+    },
+    async saveAdminTracking(settings: TrackingSettings): Promise<TrackingSettings> {
+      const saved = await api.admin.tracking.update(settings);
+      const pub: PublicTrackingConfig = {
+        enabled: saved.enabled,
+        metaPixelId: saved.metaPixelId,
+        googleTagId: saved.googleTagId,
+        tiktokPixelId: saved.tiktokPixelId,
+      };
+      initTrackingPixels(pub);
+      return saved;
     },
   };
 }
