@@ -17,12 +17,16 @@ declare global {
   interface Window {
     fbq?: (...args: unknown[]) => void;
     _fbq?: unknown;
-    dataLayer?: unknown[];
+    dataLayer?: Record<string, unknown>[];
     gtag?: (...args: unknown[]) => void;
     ttq?: {
       load?: (id: string) => void;
       page?: () => void;
-      track?: (event: string, data?: Record<string, unknown>, opts?: Record<string, unknown>) => void;
+      track?: (
+        event: string,
+        data?: Record<string, unknown>,
+        opts?: Record<string, unknown>,
+      ) => void;
       [key: string]: unknown;
     };
     __maisonTrackingInitialized?: string;
@@ -50,6 +54,20 @@ function injectScript(id: string, src: string, innerHTML?: string) {
   document.head.appendChild(script);
 }
 
+function pushDataLayer(payload: Record<string, unknown>) {
+  if (!canUseDom()) return;
+  window.dataLayer = window.dataLayer || [];
+  // আগের ইভেন্টের ecommerce ডাটা ক্লিয়ার করার স্ট্যান্ডার্ড GTM নিয়ম
+  if ("ecommerce" in payload) {
+    window.dataLayer.push({ ecommerce: null });
+  }
+  window.dataLayer.push(payload);
+}
+
+function isGtmId(id: string) {
+  return id.trim().toUpperCase().startsWith("GTM-");
+}
+
 export function initTrackingPixels(config: PublicTrackingConfig) {
   activeConfig = config;
   if (!canUseDom() || !config.enabled) return;
@@ -57,6 +75,9 @@ export function initTrackingPixels(config: PublicTrackingConfig) {
   const signature = JSON.stringify(config);
   if (window.__maisonTrackingInitialized === signature) return;
   window.__maisonTrackingInitialized = signature;
+
+  // সবসময় dataLayer অ্যারে প্রস্তুত রাখুন
+  window.dataLayer = window.dataLayer || [];
 
   // 1. Meta Pixel
   if (config.metaPixelId) {
@@ -75,20 +96,39 @@ export function initTrackingPixels(config: PublicTrackingConfig) {
     window.fbq?.("track", "PageView");
   }
 
-  // 2. Google Tag (GA4 / Google Ads)
+  // 2. Google Tag Manager (GTM-XXXX) অথবা Google Tag (G-XXXX / AW-XXXX)
   if (config.googleTagId) {
-    window.dataLayer = window.dataLayer || [];
-    if (!window.gtag) {
-      window.gtag = function gtag(...args: unknown[]) {
-        window.dataLayer?.push(args);
-      };
+    const tagId = config.googleTagId.trim();
+
+    if (isGtmId(tagId)) {
+      pushDataLayer({
+        "gtm.start": new Date().getTime(),
+        event: "gtm.js",
+      });
+      injectScript(
+        "maison-gtm-script",
+        `https://www.googletagmanager.com/gtm.js?id=${encodeURIComponent(tagId)}`,
+      );
+    } else {
+      if (!window.gtag) {
+        window.gtag = function gtag(...args: unknown[]) {
+          (window.dataLayer as unknown[]).push(args);
+        };
+      }
+      injectScript(
+        "maison-google-tag",
+        `https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(tagId)}`,
+      );
+      window.gtag("js", new Date());
+      window.gtag("config", tagId);
     }
-    injectScript(
-      "maison-google-tag",
-      `https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(config.googleTagId)}`,
-    );
-    window.gtag("js", new Date());
-    window.gtag("config", config.googleTagId);
+
+    pushDataLayer({
+      event: "page_view",
+      page_location: window.location.href,
+      page_path: window.location.pathname,
+      page_title: document.title,
+    });
   }
 
   // 3. TikTok Pixel
@@ -107,6 +147,40 @@ export function initTrackingPixels(config: PublicTrackingConfig) {
   }
 }
 
+export function trackViewItem(product: Product) {
+  if (!canUseDom() || !activeConfig.enabled) return;
+
+  if (activeConfig.metaPixelId) {
+    window.fbq?.("track", "ViewContent", {
+      content_ids: [product.id],
+      content_name: product.name,
+      content_type: "product",
+      value: product.price,
+      currency: "USD",
+    });
+  }
+
+  if (activeConfig.googleTagId) {
+    const ecommerce = {
+      currency: "USD",
+      value: product.price,
+      items: [
+        {
+          item_id: product.id,
+          item_name: product.name,
+          item_category: product.category,
+          price: product.price,
+          quantity: 1,
+        },
+      ],
+    };
+    pushDataLayer({ event: "view_item", ecommerce });
+    if (!isGtmId(activeConfig.googleTagId)) {
+      window.gtag?.("event", "view_item", ecommerce);
+    }
+  }
+}
+
 export function trackAddToCart(product: Product, quantity = 1) {
   if (!canUseDom() || !activeConfig.enabled) return;
   const value = product.price * quantity;
@@ -120,13 +194,27 @@ export function trackAddToCart(product: Product, quantity = 1) {
       currency: "USD",
     });
   }
+
   if (activeConfig.googleTagId) {
-    window.gtag?.("event", "add_to_cart", {
+    const ecommerce = {
       currency: "USD",
       value,
-      items: [{ item_id: product.id, item_name: product.name, price: product.price, quantity }],
-    });
+      items: [
+        {
+          item_id: product.id,
+          item_name: product.name,
+          item_category: product.category,
+          price: product.price,
+          quantity,
+        },
+      ],
+    };
+    pushDataLayer({ event: "add_to_cart", ecommerce });
+    if (!isGtmId(activeConfig.googleTagId)) {
+      window.gtag?.("event", "add_to_cart", ecommerce);
+    }
   }
+
   if (activeConfig.tiktokPixelId) {
     window.ttq?.track?.("AddToCart", {
       content_id: product.id,
@@ -139,12 +227,41 @@ export function trackAddToCart(product: Product, quantity = 1) {
   }
 }
 
+export function trackBeginCheckout(items: Array<{ productId: string; name: string; price: number; quantity: number }>, total: number) {
+  if (!canUseDom() || !activeConfig.enabled) return;
+
+  if (activeConfig.metaPixelId) {
+    window.fbq?.("track", "InitiateCheckout", {
+      content_ids: items.map((i) => i.productId),
+      num_items: items.reduce((sum, i) => sum + i.quantity, 0),
+      value: total,
+      currency: "USD",
+    });
+  }
+
+  if (activeConfig.googleTagId) {
+    const ecommerce = {
+      currency: "USD",
+      value: total,
+      items: items.map((i) => ({
+        item_id: i.productId,
+        item_name: i.name,
+        price: i.price,
+        quantity: i.quantity,
+      })),
+    };
+    pushDataLayer({ event: "begin_checkout", ecommerce });
+    if (!isGtmId(activeConfig.googleTagId)) {
+      window.gtag?.("event", "begin_checkout", ecommerce);
+    }
+  }
+}
+
 export function trackPurchase(order: Order) {
   if (!canUseDom() || !activeConfig.enabled) return;
   const eventId = order.orderNumber || order.id;
 
   if (activeConfig.metaPixelId) {
-    // একই eventID দেওয়ায় Meta CAPI-এর সাথে ডুপ্লিকেট হবে না
     window.fbq?.(
       "track",
       "Purchase",
@@ -158,8 +275,9 @@ export function trackPurchase(order: Order) {
       { eventID: eventId },
     );
   }
+
   if (activeConfig.googleTagId) {
-    window.gtag?.("event", "purchase", {
+    const ecommerce = {
       transaction_id: eventId,
       value: order.total,
       currency: "USD",
@@ -169,8 +287,19 @@ export function trackPurchase(order: Order) {
         price: i.price,
         quantity: i.quantity,
       })),
+    };
+    pushDataLayer({
+      event: "purchase",
+      event_id: eventId,
+      customer_email: order.customerEmail,
+      customer_phone: order.customerPhone,
+      ecommerce,
     });
+    if (!isGtmId(activeConfig.googleTagId)) {
+      window.gtag?.("event", "purchase", ecommerce);
+    }
   }
+
   if (activeConfig.tiktokPixelId) {
     window.ttq?.track?.(
       "CompletePayment",
