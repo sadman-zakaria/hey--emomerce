@@ -40,6 +40,8 @@ let activeConfig: PublicTrackingConfig = {
   tiktokPixelId: "",
 };
 
+let lastTrackedUrl = "";
+
 function canUseDom() {
   return typeof window !== "undefined" && typeof document !== "undefined";
 }
@@ -78,6 +80,30 @@ function hasDirectGtag(raw: string) {
   return parseTagIds(raw).some((id) => !isGtmId(id));
 }
 
+function firePageViewEvents() {
+  if (!canUseDom() || !activeConfig.enabled) return;
+  const currentUrl = window.location.href;
+  if (lastTrackedUrl === currentUrl) return;
+  lastTrackedUrl = currentUrl;
+
+  if (activeConfig.metaPixelId) {
+    window.fbq?.("track", "PageView");
+  }
+
+  if (activeConfig.googleTagId) {
+    pushDataLayer({
+      event: "page_view",
+      page_location: currentUrl,
+      page_path: window.location.pathname,
+      page_title: document.title,
+    });
+  }
+
+  if (activeConfig.tiktokPixelId) {
+    window.ttq?.page?.();
+  }
+}
+
 export function initTrackingPixels(config: PublicTrackingConfig) {
   activeConfig = config;
   if (!canUseDom() || !config.enabled) return;
@@ -102,7 +128,6 @@ export function initTrackingPixels(config: PublicTrackingConfig) {
       );
     }
     window.fbq?.("init", config.metaPixelId);
-    window.fbq?.("track", "PageView");
   }
 
   // 2. Multiple Google Tag Managers (GTM-XXXX, GTM-YYYY) & Google Tags (G-XXXX / AW-XXXX)
@@ -139,13 +164,6 @@ export function initTrackingPixels(config: PublicTrackingConfig) {
         window.gtag("config", gtagId);
       }
     }
-
-    pushDataLayer({
-      event: "page_view",
-      page_location: window.location.href,
-      page_path: window.location.pathname,
-      page_title: document.title,
-    });
   }
 
   // 3. TikTok Pixel
@@ -160,8 +178,13 @@ export function initTrackingPixels(config: PublicTrackingConfig) {
       );
     }
     window.ttq?.load?.(config.tiktokPixelId);
-    window.ttq?.page?.();
   }
+
+  firePageViewEvents();
+}
+
+export function trackPageView() {
+  firePageViewEvents();
 }
 
 export function trackViewItem(product: Product) {
@@ -195,6 +218,17 @@ export function trackViewItem(product: Product) {
     if (hasDirectGtag(activeConfig.googleTagId)) {
       window.gtag?.("event", "view_item", ecommerce);
     }
+  }
+
+  if (activeConfig.tiktokPixelId) {
+    window.ttq?.track?.("ViewContent", {
+      content_id: product.id,
+      content_name: product.name,
+      quantity: 1,
+      price: product.price,
+      value: product.price,
+      currency: "USD",
+    });
   }
 }
 
@@ -244,11 +278,35 @@ export function trackAddToCart(product: Product, quantity = 1) {
   }
 }
 
+export function trackViewCart(
+  items: Array<{ productId: string; name: string; price: number; quantity: number }>,
+  total: number,
+) {
+  if (!canUseDom() || !activeConfig.enabled || items.length === 0) return;
+
+  if (activeConfig.googleTagId) {
+    const ecommerce = {
+      currency: "USD",
+      value: total,
+      items: items.map((i) => ({
+        item_id: i.productId,
+        item_name: i.name,
+        price: i.price,
+        quantity: i.quantity,
+      })),
+    };
+    pushDataLayer({ event: "view_cart", ecommerce });
+    if (hasDirectGtag(activeConfig.googleTagId)) {
+      window.gtag?.("event", "view_cart", ecommerce);
+    }
+  }
+}
+
 export function trackBeginCheckout(
   items: Array<{ productId: string; name: string; price: number; quantity: number }>,
   total: number,
 ) {
-  if (!canUseDom() || !activeConfig.enabled) return;
+  if (!canUseDom() || !activeConfig.enabled || items.length === 0) return;
 
   if (activeConfig.metaPixelId) {
     window.fbq?.("track", "InitiateCheckout", {
@@ -274,6 +332,15 @@ export function trackBeginCheckout(
     if (hasDirectGtag(activeConfig.googleTagId)) {
       window.gtag?.("event", "begin_checkout", ecommerce);
     }
+  }
+
+  if (activeConfig.tiktokPixelId) {
+    window.ttq?.track?.("InitiateCheckout", {
+      content_id: items.map((i) => i.productId).join(","),
+      quantity: items.reduce((sum, i) => sum + i.quantity, 0),
+      value: total,
+      currency: "USD",
+    });
   }
 }
 

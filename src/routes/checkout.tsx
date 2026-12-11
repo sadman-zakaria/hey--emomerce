@@ -1,7 +1,8 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { ArrowLeft, ShieldCheck, Truck, Wallet } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useStore } from "@/lib/use-store";
+import { trackBeginCheckout } from "@/lib/tracking";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -31,6 +32,7 @@ export const Route = createFileRoute("/checkout")({
 function CheckoutPage() {
   const store = useStore();
   const navigate = useNavigate();
+  const checkoutTrackedRef = useRef(false);
   const [submitting, setSubmitting] = useState(false);
   const [form, setForm] = useState({
     name: "",
@@ -46,6 +48,12 @@ function CheckoutPage() {
   const subtotal = store.cartTotal;
   const shipping = subtotal >= 100 || subtotal === 0 ? 0 : 9.99;
   const total = subtotal + shipping;
+
+  useEffect(() => {
+    if (cart.length === 0 || checkoutTrackedRef.current) return;
+    checkoutTrackedRef.current = true;
+    trackBeginCheckout(cart, total);
+  }, [cart, total]);
 
   useEffect(() => {
     if (!store.user) return;

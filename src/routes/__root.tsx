@@ -1,4 +1,3 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   Outlet,
   Link,
@@ -6,12 +5,14 @@ import {
   useRouter,
   HeadContent,
   Scripts,
+  useLocation,
 } from "@tanstack/react-router";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useEffect, type ReactNode } from "react";
-import { useLocation } from "@tanstack/react-router";
 
 import appCss from "../styles.css?url";
 import { reportVibeError } from "../lib/vibe-error-reporting";
+import { trackPageView } from "../lib/tracking";
 import { Header, Footer } from "@/components/layout";
 import { CartDrawer } from "@/components/cart-drawer";
 
@@ -138,6 +139,12 @@ function RootComponent() {
   const { queryClient } = Route.useRouteContext();
   const location = useLocation();
   const isAdmin = location.pathname.startsWith("/admin");
+
+  useEffect(() => {
+    if (!isAdmin) {
+      trackPageView();
+    }
+  }, [location.pathname, isAdmin]);
 
   return (
     <QueryClientProvider client={queryClient}>

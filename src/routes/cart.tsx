@@ -1,6 +1,8 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { useEffect, useRef } from "react";
 import { Minus, Plus, Trash2, ShoppingBag, ArrowRight } from "lucide-react";
 import { useStore } from "@/lib/use-store";
+import { trackViewCart } from "@/lib/tracking";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 
@@ -23,11 +25,18 @@ export const Route = createFileRoute("/cart")({
 
 function CartPage() {
   const store = useStore();
+  const trackedRef = useRef(false);
 
   const cart = store.cart;
   const subtotal = store.cartTotal;
   const shipping = subtotal >= 100 || subtotal === 0 ? 0 : 9.99;
   const total = subtotal + shipping;
+
+  useEffect(() => {
+    if (cart.length === 0 || trackedRef.current) return;
+    trackedRef.current = true;
+    trackViewCart(cart, subtotal);
+  }, [cart, subtotal]);
 
   if (cart.length === 0) {
     return (
