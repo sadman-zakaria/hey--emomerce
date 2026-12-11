@@ -57,15 +57,25 @@ function injectScript(id: string, src: string, innerHTML?: string) {
 function pushDataLayer(payload: Record<string, unknown>) {
   if (!canUseDom()) return;
   window.dataLayer = window.dataLayer || [];
-  // আগের ইভেন্টের ecommerce ডাটা ক্লিয়ার করার স্ট্যান্ডার্ড GTM নিয়ম
   if ("ecommerce" in payload) {
     window.dataLayer.push({ ecommerce: null });
   }
   window.dataLayer.push(payload);
 }
 
+function parseTagIds(raw: string): string[] {
+  return raw
+    .split(",")
+    .map((id) => id.trim())
+    .filter(Boolean);
+}
+
 function isGtmId(id: string) {
-  return id.trim().toUpperCase().startsWith("GTM-");
+  return id.toUpperCase().startsWith("GTM-");
+}
+
+function hasDirectGtag(raw: string) {
+  return parseTagIds(raw).some((id) => !isGtmId(id));
 }
 
 export function initTrackingPixels(config: PublicTrackingConfig) {
@@ -76,7 +86,6 @@ export function initTrackingPixels(config: PublicTrackingConfig) {
   if (window.__maisonTrackingInitialized === signature) return;
   window.__maisonTrackingInitialized = signature;
 
-  // সবসময় dataLayer অ্যারে প্রস্তুত রাখুন
   window.dataLayer = window.dataLayer || [];
 
   // 1. Meta Pixel
@@ -96,20 +105,26 @@ export function initTrackingPixels(config: PublicTrackingConfig) {
     window.fbq?.("track", "PageView");
   }
 
-  // 2. Google Tag Manager (GTM-XXXX) অথবা Google Tag (G-XXXX / AW-XXXX)
-  if (config.googleTagId) {
-    const tagId = config.googleTagId.trim();
+  // 2. Multiple Google Tag Managers (GTM-XXXX, GTM-YYYY) & Google Tags (G-XXXX / AW-XXXX)
+  const tagIds = parseTagIds(config.googleTagId);
+  if (tagIds.length > 0) {
+    const gtmIds = tagIds.filter(isGtmId);
+    const gtagIds = tagIds.filter((id) => !isGtmId(id));
 
-    if (isGtmId(tagId)) {
+    if (gtmIds.length > 0) {
       pushDataLayer({
         "gtm.start": new Date().getTime(),
         event: "gtm.js",
       });
-      injectScript(
-        "maison-gtm-script",
-        `https://www.googletagmanager.com/gtm.js?id=${encodeURIComponent(tagId)}`,
-      );
-    } else {
+      for (const gtmId of gtmIds) {
+        injectScript(
+          `maison-gtm-script-${gtmId}`,
+          `https://www.googletagmanager.com/gtm.js?id=${encodeURIComponent(gtmId)}`,
+        );
+      }
+    }
+
+    if (gtagIds.length > 0) {
       if (!window.gtag) {
         window.gtag = function gtag(...args: unknown[]) {
           (window.dataLayer as unknown[]).push(args);
@@ -117,10 +132,12 @@ export function initTrackingPixels(config: PublicTrackingConfig) {
       }
       injectScript(
         "maison-google-tag",
-        `https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(tagId)}`,
+        `https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(gtagIds[0])}`,
       );
       window.gtag("js", new Date());
-      window.gtag("config", tagId);
+      for (const gtagId of gtagIds) {
+        window.gtag("config", gtagId);
+      }
     }
 
     pushDataLayer({
@@ -175,7 +192,7 @@ export function trackViewItem(product: Product) {
       ],
     };
     pushDataLayer({ event: "view_item", ecommerce });
-    if (!isGtmId(activeConfig.googleTagId)) {
+    if (hasDirectGtag(activeConfig.googleTagId)) {
       window.gtag?.("event", "view_item", ecommerce);
     }
   }
@@ -210,7 +227,7 @@ export function trackAddToCart(product: Product, quantity = 1) {
       ],
     };
     pushDataLayer({ event: "add_to_cart", ecommerce });
-    if (!isGtmId(activeConfig.googleTagId)) {
+    if (hasDirectGtag(activeConfig.googleTagId)) {
       window.gtag?.("event", "add_to_cart", ecommerce);
     }
   }
@@ -227,7 +244,10 @@ export function trackAddToCart(product: Product, quantity = 1) {
   }
 }
 
-export function trackBeginCheckout(items: Array<{ productId: string; name: string; price: number; quantity: number }>, total: number) {
+export function trackBeginCheckout(
+  items: Array<{ productId: string; name: string; price: number; quantity: number }>,
+  total: number,
+) {
   if (!canUseDom() || !activeConfig.enabled) return;
 
   if (activeConfig.metaPixelId) {
@@ -251,7 +271,7 @@ export function trackBeginCheckout(items: Array<{ productId: string; name: strin
       })),
     };
     pushDataLayer({ event: "begin_checkout", ecommerce });
-    if (!isGtmId(activeConfig.googleTagId)) {
+    if (hasDirectGtag(activeConfig.googleTagId)) {
       window.gtag?.("event", "begin_checkout", ecommerce);
     }
   }
@@ -295,7 +315,7 @@ export function trackPurchase(order: Order) {
       customer_phone: order.customerPhone,
       ecommerce,
     });
-    if (!isGtmId(activeConfig.googleTagId)) {
+    if (hasDirectGtag(activeConfig.googleTagId)) {
       window.gtag?.("event", "purchase", ecommerce);
     }
   }
