@@ -1,1 +1,0 @@
-import{t as e}from"./jsx-runtime-BkSabwWG.js";var t=e(),n=()=>(0,t.jsx)(`div`,{className:`mx-auto max-w-3xl px-4 py-16 text-center`,children:`Product not found.`});export{n as notFoundComponent};
