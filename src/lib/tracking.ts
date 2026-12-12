@@ -58,13 +58,20 @@ function runWhenReady(fn: () => void) {
   fn();
 }
 
-function injectScript(id: string, src: string, innerHTML?: string) {
-  if (document.getElementById(id)) return;
+function injectScript(id: string, src: string, innerHTML?: string, onLoad?: () => void) {
+  if (document.getElementById(id)) {
+    onLoad?.();
+    return;
+  }
   const script = document.createElement("script");
   script.id = id;
   script.async = true;
   if (src) script.src = src;
   if (innerHTML) script.innerHTML = innerHTML;
+  if (onLoad) {
+    script.onload = () => onLoad();
+    script.onerror = () => onLoad();
+  }
   document.head.appendChild(script);
 }
 
@@ -103,12 +110,18 @@ function firePageViewEvents() {
   }
 
   if (activeConfig.googleTagId) {
-    pushDataLayer({
-      event: "page_view",
+    const pagePayload = {
       page_location: currentUrl,
       page_path: window.location.pathname,
       page_title: document.title,
+    };
+    pushDataLayer({
+      event: "page_view",
+      ...pagePayload,
     });
+    if (hasDirectGtag(activeConfig.googleTagId)) {
+      window.gtag?.("event", "page_view", pagePayload);
+    }
   }
 
   if (activeConfig.tiktokPixelId) {
@@ -148,37 +161,39 @@ export function initTrackingPixels(config: PublicTrackingConfig) {
 
     // 2. Multiple Google Tag Managers (GTM-XXXX, GTM-YYYY) & Google Tags (G-XXXX / AW-XXXX)
     const tagIds = parseTagIds(config.googleTagId);
-    if (tagIds.length > 0) {
-      const gtmIds = tagIds.filter(isGtmId);
-      const gtagIds = tagIds.filter((id) => !isGtmId(id));
+    const gtmIds = tagIds.filter(isGtmId);
+    const gtagIds = tagIds.filter((id) => !isGtmId(id));
 
-      if (gtmIds.length > 0) {
-        pushDataLayer({
-          "gtm.start": new Date().getTime(),
-          event: "gtm.js",
-        });
-        for (const gtmId of gtmIds) {
-          injectScript(
-            `maison-gtm-script-${gtmId}`,
-            `https://www.googletagmanager.com/gtm.js?id=${encodeURIComponent(gtmId)}`,
-          );
-        }
-      }
-
-      if (gtagIds.length > 0) {
-        if (!window.gtag) {
-          window.gtag = function gtag(...args: unknown[]) {
-            (window.dataLayer as unknown[]).push(args);
-          };
-        }
+    if (gtmIds.length > 0) {
+      pushDataLayer({
+        "gtm.start": new Date().getTime(),
+        event: "gtm.js",
+      });
+      gtmIds.forEach((gtmId, index) => {
         injectScript(
-          "maison-google-tag",
-          `https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(gtagIds[0])}`,
+          `maison-gtm-script-${gtmId}`,
+          `https://www.googletagmanager.com/gtm.js?id=${encodeURIComponent(gtmId)}`,
+          undefined,
+          index === 0 ? () => firePageViewEvents() : undefined,
         );
-        window.gtag("js", new Date());
-        for (const gtagId of gtagIds) {
-          window.gtag("config", gtagId);
-        }
+      });
+      // Fallback in case GTM script load is delayed
+      window.setTimeout(() => firePageViewEvents(), 1200);
+    }
+
+    if (gtagIds.length > 0) {
+      if (!window.gtag) {
+        window.gtag = function gtag(...args: unknown[]) {
+          (window.dataLayer as unknown[]).push(args);
+        };
+      }
+      injectScript(
+        "maison-google-tag",
+        `https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(gtagIds[0])}`,
+      );
+      window.gtag("js", new Date());
+      for (const gtagId of gtagIds) {
+        window.gtag("config", gtagId, { send_page_view: false });
       }
     }
 
@@ -196,7 +211,9 @@ export function initTrackingPixels(config: PublicTrackingConfig) {
       window.ttq?.load?.(config.tiktokPixelId);
     }
 
-    firePageViewEvents();
+    if (gtmIds.length === 0) {
+      firePageViewEvents();
+    }
   }
 
   while (pendingEvents.length > 0) {

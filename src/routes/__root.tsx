@@ -127,14 +127,19 @@ function RootShell({ children }: { children: ReactNode }) {
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
+  const router = useRouter();
   const location = useLocation();
   const isAdmin = location.pathname.startsWith("/admin");
 
   useEffect(() => {
-    if (!isAdmin) {
-      trackPageView();
-    }
-  }, [location.pathname, isAdmin]);
+    const handleRouteChange = () => {
+      if (!window.location.pathname.startsWith("/admin")) {
+        trackPageView();
+      }
+    };
+    handleRouteChange();
+    return router.subscribe("onResolved", handleRouteChange);
+  }, [router]);
 
   return (
     <QueryClientProvider client={queryClient}>
