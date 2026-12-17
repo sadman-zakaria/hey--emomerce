@@ -13,6 +13,7 @@ import { useEffect, type ReactNode } from "react";
 import appCss from "../styles.css?url";
 import { reportVibeError } from "../lib/vibe-error-reporting";
 import { trackPageView } from "../lib/tracking";
+import { store } from "../lib/store";
 import { Header, Footer } from "@/components/layout";
 import { CartDrawer } from "@/components/cart-drawer";
 
@@ -127,19 +128,18 @@ function RootShell({ children }: { children: ReactNode }) {
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
-  const router = useRouter();
   const location = useLocation();
   const isAdmin = location.pathname.startsWith("/admin");
 
   useEffect(() => {
-    const handleRouteChange = () => {
-      if (!window.location.pathname.startsWith("/admin")) {
-        trackPageView();
-      }
-    };
-    handleRouteChange();
-    return router.subscribe("onResolved", handleRouteChange);
-  }, [router]);
+    void store.bootstrap();
+  }, []);
+
+  useEffect(() => {
+    if (!isAdmin) {
+      trackPageView();
+    }
+  }, [location.pathname, isAdmin]);
 
   return (
     <QueryClientProvider client={queryClient}>

@@ -41,16 +41,25 @@ let activeConfig: PublicTrackingConfig = {
 };
 
 let configLoaded = false;
+let scriptsReady = false;
 let lastTrackedUrl = "";
+let fallbackTimer: number | undefined;
 const pendingEvents: Array<() => void> = [];
 
 function canUseDom() {
   return typeof window !== "undefined" && typeof document !== "undefined";
 }
 
+function flushPendingEvents() {
+  while (pendingEvents.length > 0) {
+    const fn = pendingEvents.shift();
+    fn?.();
+  }
+}
+
 function runWhenReady(fn: () => void) {
   if (!canUseDom()) return;
-  if (!configLoaded) {
+  if (!configLoaded || !scriptsReady) {
     pendingEvents.push(fn);
     return;
   }
@@ -85,10 +94,14 @@ function pushDataLayer(payload: Record<string, unknown>) {
 }
 
 function parseTagIds(raw: string): string[] {
-  return raw
-    .split(",")
-    .map((id) => id.trim())
-    .filter(Boolean);
+  return Array.from(
+    new Set(
+      raw
+        .split(",")
+        .map((id) => id.trim())
+        .filter(Boolean),
+    ),
+  );
 }
 
 function isGtmId(id: string) {
@@ -129,96 +142,138 @@ function firePageViewEvents() {
   }
 }
 
+function markScriptsReady() {
+  if (scriptsReady) return;
+  scriptsReady = true;
+  if (fallbackTimer !== undefined) {
+    window.clearTimeout(fallbackTimer);
+    fallbackTimer = undefined;
+  }
+  firePageViewEvents();
+  flushPendingEvents();
+}
+
 export function initTrackingPixels(config: PublicTrackingConfig) {
-  activeConfig = config;
+  const normalizedConfig: PublicTrackingConfig = {
+    enabled: config.enabled,
+    metaPixelId: config.metaPixelId.trim(),
+    googleTagId: config.googleTagId.trim(),
+    tiktokPixelId: config.tiktokPixelId.trim(),
+  };
+
+  activeConfig = normalizedConfig;
   configLoaded = true;
 
-  if (!canUseDom() || !config.enabled) {
+  if (!canUseDom() || !normalizedConfig.enabled) {
+    scriptsReady = true;
+    if (fallbackTimer !== undefined) {
+      window.clearTimeout(fallbackTimer);
+      fallbackTimer = undefined;
+    }
     pendingEvents.length = 0;
     return;
   }
 
-  const signature = JSON.stringify(config);
-  if (window.__maisonTrackingInitialized !== signature) {
-    window.__maisonTrackingInitialized = signature;
-    window.dataLayer = window.dataLayer || [];
+  const signature = JSON.stringify(normalizedConfig);
+  if (window.__maisonTrackingInitialized === signature) {
+    markScriptsReady();
+    return;
+  }
 
-    // 1. Meta Pixel
-    if (config.metaPixelId) {
-      if (!window.fbq) {
-        injectScript(
-          "maison-meta-pixel",
-          "",
-          `!function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?
-          n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;
-          n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;
-          t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,
-          document,'script','https://connect.facebook.net/en_US/fbevents.js');`,
-        );
-      }
-      window.fbq?.("init", config.metaPixelId);
-    }
+  if (fallbackTimer !== undefined) {
+    window.clearTimeout(fallbackTimer);
+    fallbackTimer = undefined;
+  }
 
-    // 2. Multiple Google Tag Managers (GTM-XXXX, GTM-YYYY) & Google Tags (G-XXXX / AW-XXXX)
-    const tagIds = parseTagIds(config.googleTagId);
-    const gtmIds = tagIds.filter(isGtmId);
-    const gtagIds = tagIds.filter((id) => !isGtmId(id));
+  window.__maisonTrackingInitialized = signature;
+  scriptsReady = false;
+  lastTrackedUrl = "";
+  window.dataLayer = window.dataLayer || [];
 
-    if (gtmIds.length > 0) {
-      pushDataLayer({
-        "gtm.start": new Date().getTime(),
-        event: "gtm.js",
-      });
-      gtmIds.forEach((gtmId, index) => {
-        injectScript(
-          `maison-gtm-script-${gtmId}`,
-          `https://www.googletagmanager.com/gtm.js?id=${encodeURIComponent(gtmId)}`,
-          undefined,
-          index === 0 ? () => firePageViewEvents() : undefined,
-        );
-      });
-      // Fallback in case GTM script load is delayed
-      window.setTimeout(() => firePageViewEvents(), 1200);
-    }
-
-    if (gtagIds.length > 0) {
-      if (!window.gtag) {
-        window.gtag = function gtag(...args: unknown[]) {
-          (window.dataLayer as unknown[]).push(args);
-        };
-      }
+  // 1. Meta Pixel
+  if (normalizedConfig.metaPixelId) {
+    if (!window.fbq) {
       injectScript(
-        "maison-google-tag",
-        `https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(gtagIds[0])}`,
+        "maison-meta-pixel",
+        "",
+        `!function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?
+        n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;
+        n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;
+        t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,
+        document,'script','https://connect.facebook.net/en_US/fbevents.js');`,
       );
-      window.gtag("js", new Date());
-      for (const gtagId of gtagIds) {
-        window.gtag("config", gtagId, { send_page_view: false });
+    }
+    window.fbq?.("init", normalizedConfig.metaPixelId);
+  }
+
+  // 2. Multiple Google Tag Managers (GTM-XXXX, GTM-YYYY) & Google Tags (G-XXXX / AW-XXXX)
+  const tagIds = parseTagIds(normalizedConfig.googleTagId);
+  const gtmIds = tagIds.filter(isGtmId);
+  const gtagIds = tagIds.filter((id) => !isGtmId(id));
+
+  if (gtmIds.length > 0) {
+    pushDataLayer({
+      "gtm.start": new Date().getTime(),
+      event: "gtm.js",
+    });
+
+    let remainingGtmLoads = gtmIds.length;
+    const handleGtmLoaded = () => {
+      remainingGtmLoads -= 1;
+      if (remainingGtmLoads <= 0) {
+        // Give GTM & Tag Assistant debug bridge 250ms to attach before firing page_view
+        window.setTimeout(() => markScriptsReady(), 250);
       }
+    };
+
+    for (const gtmId of gtmIds) {
+      injectScript(
+        `maison-gtm-script-${gtmId}`,
+        `https://www.googletagmanager.com/gtm.js?id=${encodeURIComponent(gtmId)}`,
+        undefined,
+        handleGtmLoaded,
+      );
     }
 
-    // 3. TikTok Pixel
-    if (config.tiktokPixelId) {
-      if (!window.ttq) {
-        injectScript(
-          "maison-tiktok-pixel",
-          "",
-          `!function (w, d, t) {
-            w.TiktokAnalyticsObject=t;var ttq=w[t]=w[t]||[];ttq.methods=["page","track","identify","instances","debug","on","off","once","ready","alias","group","enableCookie","disableCookie"],ttq.setAndDefer=function(t,e){t[e]=function(){t.push([e].concat(Array.prototype.slice.call(arguments,0)))}};for(var i=0;i<ttq.methods.length;i++)ttq.setAndDefer(ttq,ttq.methods[i]);ttq.instance=function(t){for(var e=ttq._i[t]||[],n=0;n<ttq.methods.length;n++)ttq.setAndDefer(e,ttq.methods[n]);return e},ttq.load=function(e,n){var i="https://analytics.tiktok.com/i18n/pixel/events.js";ttq._i=ttq._i||{},ttq._i[e]=[],ttq._i[e]._u=i,ttq._t=ttq._t||{},ttq._t[e]=+new Date,ttq._o=ttq._o||{},ttq._o[e]=n||{};var o=document.createElement("script");o.type="text/javascript",o.async=!0,o.src=i+"?sdkid="+e+"&lib="+t;var a=document.getElementsByTagName("script")[0];a.parentNode.insertBefore(o,a)};
-          }(window, document, 'ttq');`,
-        );
-      }
-      window.ttq?.load?.(config.tiktokPixelId);
-    }
+    // Fallback if any GTM script is blocked or slow
+    fallbackTimer = window.setTimeout(() => markScriptsReady(), 1500);
+  }
 
-    if (gtmIds.length === 0) {
-      firePageViewEvents();
+  const primaryGtagId = gtagIds[0];
+  if (primaryGtagId) {
+    if (!window.gtag) {
+      window.gtag = function gtag() {
+        window.dataLayer = window.dataLayer || [];
+        // gtag.js requires the Arguments object, not a plain rest array
+        (window.dataLayer as unknown[]).push(arguments);
+      };
+    }
+    injectScript(
+      "maison-google-tag",
+      `https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(primaryGtagId)}`,
+    );
+    window.gtag("js", new Date());
+    for (const gtagId of gtagIds) {
+      window.gtag("config", gtagId, { send_page_view: false });
     }
   }
 
-  while (pendingEvents.length > 0) {
-    const fn = pendingEvents.shift();
-    fn?.();
+  // 3. TikTok Pixel
+  if (normalizedConfig.tiktokPixelId) {
+    if (!window.ttq) {
+      injectScript(
+        "maison-tiktok-pixel",
+        "",
+        `!function (w, d, t) {
+          w.TiktokAnalyticsObject=t;var ttq=w[t]=w[t]||[];ttq.methods=["page","track","identify","instances","debug","on","off","once","ready","alias","group","enableCookie","disableCookie"],ttq.setAndDefer=function(t,e){t[e]=function(){t.push([e].concat(Array.prototype.slice.call(arguments,0)))}};for(var i=0;i<ttq.methods.length;i++)ttq.setAndDefer(ttq,ttq.methods[i]);ttq.instance=function(t){for(var e=ttq._i[t]||[],n=0;n<ttq.methods.length;n++)ttq.setAndDefer(e,ttq.methods[n]);return e},ttq.load=function(e,n){var i="https://analytics.tiktok.com/i18n/pixel/events.js";ttq._i=ttq._i||{},ttq._i[e]=[],ttq._i[e]._u=i,ttq._t=ttq._t||{},ttq._t[e]=+new Date,ttq._o=ttq._o||{},ttq._o[e]=n||{};var o=document.createElement("script");o.type="text/javascript",o.async=!0,o.src=i+"?sdkid="+e+"&lib="+t;var a=document.getElementsByTagName("script")[0];a.parentNode.insertBefore(o,a)};
+        }(window, document, 'ttq');`,
+      );
+    }
+    window.ttq?.load?.(normalizedConfig.tiktokPixelId);
+  }
+
+  if (gtmIds.length === 0) {
+    markScriptsReady();
   }
 }
 
